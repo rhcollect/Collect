@@ -1,0 +1,43 @@
+[Unit]
+Description=PWA fulfilment worker and API
+Documentation=https://rhcards.xyz
+After=network-online.target
+Wants=network-online.target
+
+# Give up and stay down if it crash-loops: a worker that cannot reach its RPC should be
+# visible as a dead unit, not an endless restart that looks healthy in the logs.
+# These belong in [Unit] — systemd ignores them in [Service] without failing.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/root/pwa-api
+
+# NOT EnvironmentFile=. The app already loads .env through dotenv (config.ts), and systemd's
+# parser is not dotenv's — pointing both at one secrets file means two chances to misread a
+# key. dotenv does not overwrite variables already in the environment, so the Environment=
+# line below still wins.
+#
+# The database lives outside the deploy tree so a redeploy cannot delete it. deploy.sh also
+# rewrites DB_PATH in the shipped .env, so both agree; this is the backstop.
+Environment=DB_PATH=/root/pwa-data/pwa.sqlite
+
+# Node 22 on this box supports both --experimental-strip-types and node:sqlite unflagged.
+ExecStart=/usr/bin/node --experimental-strip-types src/main.ts
+
+Restart=always
+RestartSec=5
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pwa-api
+
+# This process holds the operator keys. Limit what it can reach.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/root/pwa-data
+
+[Install]
+WantedBy=multi-user.target

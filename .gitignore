@@ -1,0 +1,64 @@
+# Secrets — never commit. Operator keys live in env only (doc 00 §9).
+.env
+.env.*
+!.env.example
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+# NOTE: contracts/lib/ is deliberately NOT ignored — deps are pinned git submodules.
+
+# Node (backend, phase 2)
+node_modules/
+dist/
+*.log
+
+# Local state
+*.sqlite
+*.sqlite-journal
+.DS_Store
+
+# Backend runtime state
+backend/data/
+
+# Public contract addresses only, never secrets. Committed deliberately: without it a fresh
+# clone builds a frontend that silently falls back to preview mode with no error. This must
+# stay BELOW the .env.* rule above, since git honours the last matching pattern.
+# frontend/.env.production is tracked because it holds only PUBLIC values: deployed contract
+# addresses and the public API URL. NOTHING SECRET MAY EVER BE ADDED TO IT — a Vite build
+# inlines every VITE_* value into the bundle it ships, so a key placed here is published twice
+# over: once in this repo and once to every visitor.
+!frontend/.env.production
+
+# Capture files are RUN DATA, not code: they record real orders, real wallets and real trades.
+# Useful locally, but they tie a personal address to every purchase, so they stay out of the
+# public repo. They were removed from history before it was published.
+backend/captures/
+
+# Operator runbooks. Same class as .env: they name the box, the wallet roles and the
+# contract caps, i.e. they map where the key material lives. The deploy scripts
+# deliberately take the host from the environment for this exact reason - see
+# backend/deploy.sh. Keep these local.
+docs/CARDS-REDEPLOY-RUNBOOK.md
+docs/CADDY-rhcards.md
+# Same class, and it goes further than the two above: it names the wallet roles and points at
+# the file the OWNER key is restored from, along with the address it must derive. It was
+# tracked rather than ignored purely because it was written after this list.
+docs/RH-RESTORE-RUNBOOK.md
+
+# Same class again: it maps all eight worker roles across the four contracts and names the
+# treasury, owner and custody wallets. Written 15 Aug for the worker/custody rotation.
+docs/WALLET-ROTATION-RUNBOOK.md
+
+# The rotation script, same class: it names the owner, treasury and worker wallets and the role
+# each one holds. The contract addresses in it are public; the wallet map is not.
+scripts/rotate-worker.sh
+scripts/swap-env-wallets.sh
+
+# The mirror-watch liability ledger, built from the live DB: holder addresses, per-card values,
+# which wallets are ours, and outstanding-vs-external totals. tools/mirror-watch/deploy.sh has
+# always DESCRIBED this as gitignored ("owed.json carries card values and holder addresses. It
+# is gitignored, so it must exist locally to be shipped") - the entry itself was just missing,
+# so the file was tracked the whole time the comment said it was not.
+tools/mirror-watch/owed.json

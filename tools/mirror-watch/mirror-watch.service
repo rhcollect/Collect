@@ -1,0 +1,30 @@
+[Unit]
+Description=mirror-watch — tripwire on the retired Robinhood Chain mirror collections
+Documentation=https://rhcards.xyz
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/mirror-watch
+ExecStart=/usr/bin/node /root/mirror-watch/watch.mjs
+# Optional: MIRROR_WATCH_WEBHOOK for a push channel. Without it, alerts are journald only,
+# which nobody reads on a normal day — the whole point is being told, so set one.
+EnvironmentFile=-/root/mirror-watch/.env
+Environment=MIRROR_WATCH_STATE=/root/mirror-watch/state.json
+Environment=MIRROR_WATCH_OWED=/root/mirror-watch/owed.json
+Restart=always
+RestartSec=30
+# This process holds no keys and only ever reads. Lock it down accordingly.
+# ProtectHome must stay false: the service lives under /root, and ProtectHome=true hides it
+# entirely, so the unit cannot even chdir into its own directory (status=200/CHDIR).
+ProtectSystem=strict
+ProtectHome=false
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/root/mirror-watch
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

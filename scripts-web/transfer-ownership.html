@@ -1,0 +1,202 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PWA — transfer ownership</title>
+<style>
+  body { font: 15px/1.6 -apple-system, system-ui, sans-serif; max-width: 720px;
+         margin: 40px auto; padding: 0 20px; background: #14141a; color: #e8e8ef; }
+  h1 { font-size: 20px; }
+  .dest { background: #1e1e28; border: 1px solid #3a3a4a; border-radius: 8px;
+          padding: 14px; margin: 20px 0; }
+  .dest code { color: #7ee787; font-size: 14px; word-break: break-all; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 12px;
+         border: 1px solid #2a2a36; border-radius: 8px; margin-bottom: 10px; }
+  .row .name { width: 110px; font-weight: 600; }
+  .row .addr { flex: 1; font-family: ui-monospace, monospace; font-size: 12px; color: #9a9ab0; }
+  button { background: #3a5bd9; color: #fff; border: 0; border-radius: 6px;
+           padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  button:disabled { background: #2a2a36; color: #6a6a80; cursor: default; }
+  #status { margin: 16px 0; padding: 12px; border-radius: 8px; background: #1e1e28;
+            min-height: 20px; font-size: 14px; }
+  .ok { color: #7ee787; } .err { color: #ff7b72; } .warn { color: #e3b341; }
+  .owner { font-size: 12px; color: #9a9ab0; margin-top: 4px; }
+</style>
+</head>
+<body>
+<h1>Transfer ownership — PWA</h1>
+
+<div class="dest">
+  New owner (hardcoded, verified as an EOA whose key has signed):<br>
+  <code id="dest"></code>
+</div>
+
+<div id="wallets">
+  <div style="font-size:13px;color:#9a9ab0;margin-bottom:8px">Detected wallets:</div>
+  <div id="wallet-list"></div>
+</div>
+
+<div id="status">Pick a wallet above to begin.</div>
+<p><button id="refresh" disabled>Re-read owners</button></p>
+
+<div id="rows"></div>
+
+<p style="color:#6a6a80;font-size:13px;margin-top:24px">
+  Each button sends transferOwnership(newOwner) with value 0. One step, irreversible.
+  renounceOwnership is deliberately not available here.
+</p>
+
+<script>
+const NEW_OWNER = "0x3b674d8f73C97F92f21a03Bf398378801dAE1884";
+const EXPECTED_SENDER = "0x00770e4b22527021a7e0e3b317602e57d7157dac";
+const CHAIN_ID = "0x1237"; // 4663
+const RPC = "https://rpc.mainnet.chain.robinhood.com";
+const SELECTOR = "0xf2fde38b";
+
+const CONTRACTS = [
+  { name: "PackSale",    addr: "0xb406fEf1A4dF20c0f64b382e7bf67526543f7441" },
+  { name: "MirrorNFT",   addr: "0xd78F502C13190156E642721a4A48bFb2e9E362E9" },
+  { name: "Fulfiller",   addr: "0xaE8AC551ba03F748606aC504092272e72Bb4c730" },
+  { name: "Marketplace", addr: "0x1b7219f0329b691807428D407E9ab3877ed01FBc" },
+];
+
+const calldata = SELECTOR + NEW_OWNER.slice(2).toLowerCase().padStart(64, "0");
+document.getElementById("dest").textContent = NEW_OWNER;
+
+const $status = document.getElementById("status");
+const say = (msg, cls) => { $status.innerHTML = `<span class="${cls||''}">${msg}</span>`; };
+let account = null;
+let provider = null;   // the EIP-1193 provider we actually talk to
+
+/**
+ * EIP-6963 wallet discovery.
+ *
+ * window.ethereum is whichever extension won the race to overwrite it — with several
+ * installed that is effectively random, which is why Connect kept opening Trust Wallet.
+ * 6963 has each wallet announce itself separately, so we can list them and let the user
+ * choose. Falls back to window.ethereum for anything that does not implement it.
+ */
+const discovered = new Map();
+
+window.addEventListener("eip6963:announceProvider", (e) => {
+  const { info, provider: p } = e.detail;
+  discovered.set(info.uuid, { info, provider: p });
+  renderWallets();
+});
+window.dispatchEvent(new Event("eip6963:requestProvider"));
+
+function renderWallets() {
+  const list = document.getElementById("wallet-list");
+  list.innerHTML = "";
+
+  const entries = [...discovered.values()];
+
+  // Legacy fallback: a wallet that never announced itself but is sitting on window.ethereum.
+  if (!entries.length && window.ethereum) {
+    entries.push({
+      info: { uuid: "legacy", name: window.ethereum.isMetaMask ? "MetaMask (legacy)" : "Injected wallet" },
+      provider: window.ethereum,
+    });
+  }
+
+  if (!entries.length) {
+    list.innerHTML = '<span class="err">No wallet extensions detected on this page.</span>';
+    return;
+  }
+
+  for (const { info, provider: p } of entries) {
+    const btn = document.createElement("button");
+    btn.textContent = info.name;
+    btn.style.marginRight = "8px";
+    btn.style.background = provider === p ? "#2a7d46" : "#3a5bd9";
+    btn.onclick = () => connect(p, info.name);
+    if (info.icon) {
+      const img = document.createElement("img");
+      img.src = info.icon;
+      img.style.cssText = "width:16px;height:16px;vertical-align:-3px;margin-right:6px";
+      btn.prepend(img);
+    }
+    list.appendChild(btn);
+  }
+}
+
+async function readOwner(addr) {
+  const res = await fetch(RPC, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call",
+      params: [{ to: addr, data: "0x8da5cb5b" }, "latest"] }),
+  }).then(r => r.json());
+  if (!res.result) return null;
+  return "0x" + res.result.slice(-40);
+}
+
+function render() {
+  const rows = document.getElementById("rows");
+  rows.innerHTML = "";
+  for (const c of CONTRACTS) {
+    const div = document.createElement("div");
+    div.className = "row";
+    div.innerHTML = `<div><div class="name">${c.name}</div>
+        <div class="owner" id="owner-${c.name}">owner: reading…</div></div>
+      <div class="addr">${c.addr}</div>`;
+    const btn = document.createElement("button");
+    btn.textContent = "Transfer";
+    btn.disabled = !account;
+    btn.onclick = () => send(c, btn);
+    div.appendChild(btn);
+    rows.appendChild(div);
+    readOwner(c.addr).then(o => {
+      const el = document.getElementById("owner-" + c.name);
+      if (!o) { el.textContent = "owner: unreadable"; return; }
+      const done = o.toLowerCase() === NEW_OWNER.toLowerCase();
+      el.innerHTML = done
+        ? `<span class="ok">owner: transferred ✓</span>`
+        : `owner: ${o.slice(0, 10)}…`;
+      if (done) { btn.disabled = true; btn.textContent = "Done"; }
+    });
+  }
+}
+
+async function connect(p, name) {
+  try {
+    const accts = await p.request({ method: "eth_requestAccounts" });
+    const chain = await p.request({ method: "eth_chainId" });
+    if (chain !== CHAIN_ID) {
+      return say(`Wrong network: ${name} is on ${chain}, need ${CHAIN_ID} (4663). Switch and reconnect.`, "err");
+    }
+    const acct = accts[0];
+    if (acct.toLowerCase() !== EXPECTED_SENDER) {
+      account = null; provider = null; renderWallets();
+      return say(`${name} is on ${acct.slice(0,10)}… but the owner key is 0x0077…7daC. Switch account and reconnect.`, "err");
+    }
+    provider = p;
+    account = acct;
+    say(`Connected via ${name} as ${acct.slice(0,10)}… on chain 4663. Ready.`, "ok");
+    document.getElementById("refresh").disabled = false;
+    renderWallets();
+    render();
+  } catch (e) { say(e.message, "err"); }
+}
+
+document.getElementById("refresh").onclick = render;
+
+async function send(c, btn) {
+  btn.disabled = true;
+  say(`Sending transferOwnership on ${c.name}… confirm in MetaMask.`, "warn");
+  try {
+    const hash = await provider.request({
+      method: "eth_sendTransaction",
+      params: [{ from: account, to: c.addr, data: calldata, value: "0x0" }],
+    });
+    say(`${c.name} submitted: ${hash}`, "ok");
+    btn.textContent = "Sent";
+  } catch (e) {
+    say(`${c.name} failed: ${e.message}`, "err");
+    btn.disabled = false;
+  }
+}
+
+render();
+</script>
+</body>
+</html>
